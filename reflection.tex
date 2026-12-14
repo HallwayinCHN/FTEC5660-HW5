@@ -1,0 +1,134 @@
+% Compile with Tectonic or XeLaTeX. No external fonts or illustrations required.
+\documentclass[11pt,a4paper]{article}
+\usepackage[a4paper,top=29mm,bottom=27mm,left=28mm,right=28mm,headheight=17pt,headsep=12pt]{geometry}
+\usepackage{amsmath}
+\setlength{\parindent}{1.25em}
+\setlength{\parskip}{3.3pt}
+\linespread{1.15}
+\setlength{\emergencystretch}{1.4em}
+\clubpenalty=10000
+\widowpenalty=10000
+\raggedbottom
+\makeatletter
+\def\ps@reflection{%
+  \def\@oddhead{\vbox{\hbox to\textwidth{\small\scshape FTEC5660\hfil Homework 5\enspace /\enspace Task 3}\vskip4pt\hrule height .4pt}}%
+  \let\@evenhead\@oddhead
+  \def\@oddfoot{\hbox to\textwidth{\small\itshape Human judgment in AI-assisted analysis\hfil\normalfont\small\thepage}}%
+  \let\@evenfoot\@oddfoot}
+\makeatother
+\pagestyle{reflection}
+\newcommand{\principle}[1]{\par\addvspace{.85em}\noindent{\large\bfseries #1}\par\nobreak\smallskip\noindent\ignorespaces}
+\newenvironment{maxim}{\begin{list}{}{\setlength{\leftmargin}{1.8em}\setlength{\rightmargin}{1.8em}\setlength{\topsep}{.45em}}\item\itshape}{\end{list}}
+\begin{document}
+
+\begin{center}
+{\LARGE\bfseries What I Want to Keep Doing Myself\par}
+\vspace{5pt}
+{\large\itshape A reflection on human judgment in AI-assisted financial analysis\par}
+\end{center}
+
+\noindent
+I would hesitate to sign a research note that said a balance had grown by
+2,634. My first question would be, “In what units, and over what period?”
+Yet 2,634 is a perfectly good answer to one reading of a question in this
+assignment. Working through that example helped me draw a line between what
+I can delegate to a model and what I need to understand before I use its work.
+
+\principle{1. Decide what would count as an answer}
+In question T084, the beginning balance of an unrecognized tax benefit
+rose from 7,687 in 2017 to 10,321 in 2019. In a separate diagnostic, the
+initial analyst found both cells correctly and returned their difference.
+The public desk used annual compound growth. Both results follow from the
+same observations.\footnote{The balance figures come from T084 in
+\texttt{public\_desk/test.json}. The initial response was obtained in a
+separate baseline diagnostic after the earlier run (commit 43f8940). The accompanying
+report distinguishes that response from the retained analyst's prediction.}
+
+\begin{align*}
+\text{Change in table units} &= 10{,}321 - 7{,}687 = 2{,}634,\\[2pt]
+\text{Annual compound growth} &=
+\left[\left(\frac{10{,}321}{7{,}687}\right)^{1/2}-1\right]\!\times 100
+\approx 15.8731\%.
+\end{align*}
+
+\noindent
+A second calculator would have confirmed the subtraction. It could not
+have told me which quantity a reader needed. Before I ask an AI system to
+analyze a table, I want to write down the intended measure, its unit and
+the comparison period. When the convention is unclear, I can ask the
+model to propose alternatives and then look for evidence that separates
+them. If the choice matters to a client and the evidence is ambiguous,
+I should ask the client.
+
+\principle{2. Design a disagreement I can resolve}
+A move from 100 to 120 is a poor example for distinguishing an amount
+from a percentage. Both answers are 20. A move from 40 to 60 is much
+more informative. The increase is 20 units, or 50\%. This is the kind of
+example I want to invent myself before I read an AI explanation. It gives
+me an independent way to challenge the first plausible interpretation.
+
+I would divide the creative work in two. First I would sketch a case
+that challenges my own reading. Then I would give the model my example
+and ask it to find a different ambiguity I had overlooked. If it suggested
+that “growth” might refer to an annual rate, I would make the interval
+longer than one year so the two interpretations could actually disagree.
+
+\begin{maxim}
+Before I accept an explanation, I should be able to name a case in which
+a competing explanation would give a different answer.
+\end{maxim}
+
+\newpage
+\principle{3. Keep the authority to reject a revision}
+In the completed public run, check accuracy rose from 49 out of 100 to 100 out of 100
+in one round. The analyst answered all 100 public test questions correctly.%
+\footnote{The completed run at commit 43f8940 is documented in \texttt{history.csv} and
+\texttt{results.csv}. The private desk has different conventions and is
+evaluated separately by the teaching team.}
+I find the second result more tempting to overstate. It is easy to move
+from “this rule worked on these tables” to “the analyst understands
+growth.” A different research desk could reasonably ask for the total
+growth over the period. The same answer could then be precise and wrong.
+
+The design choice I would keep in a professional setting is a record of
+both the proposed revision and the decision to adopt it. I would also
+look at which answers changed. A higher overall score could conceal a
+new sign error on a material expense. Before releasing a note, I would
+trace sensitive figures back to a specific row and year and make the
+calculation available to a colleague who disagrees. I would also keep
+confidential reports out of tools that the desk has not approved.
+
+\principle{4. Separate a failed response from a failed idea}
+A detail in the code changed how I think about giving feedback. A model
+can return a useful formula under a capitalized field name, or send one
+formula when the program expects a list. If the program discards that
+reply, I have learned very little about the formula. I have learned
+something about the interface.
+
+I now distinguish three questions when I review an AI answer. Could I
+read it? Did it use the right evidence? Did the reasoning fit the
+decision? In the revised loop, an unreadable reply can get one
+more attempt. A readable proposal still has to earn acceptance on a
+separate set of questions. I would apply the same distinction to my own
+work by correcting a communication failure before abandoning an idea,
+and by looking for contrary evidence before defending it.
+
+\principle{5. Check whether I can still do the work}
+I want a second measure of progress alongside the model's score. A few
+days after an assisted task, I would close the chat, choose an unfamiliar
+table and reconstruct the answer by hand. For T084, I would change the
+time span and ask why the exponent changes. I would then explain to
+another person which convention I chose and what would make me switch.
+
+I would keep a short record of the errors I made unaided. If I still confuse
+the number of years printed in a table with the number of intervals between
+them, a better model score says little about my own progress. The next time
+I see three consecutive years, I want to notice the two intervals before
+the model points them out.
+
+\begin{maxim}
+My test of a useful collaboration is whether I can recognize the next
+ambiguous question sooner, explain my choice more clearly and revise it
+when the evidence changes.
+\end{maxim}
+\end{document}

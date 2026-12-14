@@ -3,3 +3,7 @@
 .venv/
 __pycache__/
 .DS_Store
+/reflection.aux
+/reflection.log
+/reflection.out
+/reflection.synctex.gz

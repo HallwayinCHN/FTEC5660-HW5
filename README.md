@@ -2,9 +2,9 @@
 
 The analyst reads annual-report tables. An optimizer proposes competing calculation rules from labeled examples. A separate validation set decides whether to adopt the resulting instructions.
 
-[Task 1 implementation](hw5.py) · [Task 2 report](#homework-5-solution) · [Task 3 reflection](reflection.md)
+[Task 1 implementation](hw5.py) · [Task 2 report](#homework-5-solution) · [Task 3 reflection](reflection.pdf)
 
-## Reproduce the public run
+## Run the public evaluation
 
 Use Python 3.10 or later. From the repository root, create a local environment and install the two dependencies from the course starter.
 
@@ -20,13 +20,15 @@ Set `DEEPSEEK_API_KEY` in the shell or in an untracked local `.env` file. Run th
 python hw5.py --desk public_desk
 ```
 
-To run the [offline tests](tests/test_loop.py) without a key, use `python -m unittest discover -s tests -v`. They exercise acceptance, rejection, budget checks, invalid responses and operand binding with scripted replies. They do not measure DeepSeek accuracy.
+To run the [offline tests](tests/test_loop.py) without a key, use `python -m unittest discover -s tests -v`. The 16 tests cover acceptance, rejection, concurrent retries, invalid responses and operand binding with scripted replies. They do not measure DeepSeek accuracy.
 
 ## Homework 5 solution
 
 **Task 2 · Public experiment and analysis**
 
-On the public desk the analyst improved from **49/100 to 100/100 on check** in one round and scored **100/100 on test**. [Results](#2-public-results) · [Learned rules](#3-which-conventions-did-the-analyst-learn) · [Error analysis](#4-error-analysis-on-the-test-set)
+In the [last completed public run](https://github.com/HallwayinCHN/FTEC5660-HW5/tree/43f8940dbc943aaa46b3705235eb780174c5b07d) the analyst improved from **49/100 to 100/100 on check** in one round and scored **100/100 on test**. [Results](#2-public-results) · [Learned rules](#3-which-conventions-did-the-analyst-learn) · [Error analysis](#4-error-analysis-on-the-test-set)
+
+**Scope of the results.** The three saved output files come from the same completed run at `43f8940`. Section 1 includes the subsequent retry and concurrency changes. A rerun encountered service limits and stopped before test. The updated recovery paths have been tested offline. To reproduce the exact code that produced the saved files, use the linked revision in a separate clone. The scores below describe the completed run only.
 
 ### 1. How the analyst learns
 
@@ -34,13 +36,16 @@ On the public desk the analyst improved from **49/100 to 100/100 on check** in o
 
 **Figure 1.** The optimizer sees examples from learn. Only the selection step uses check scores. The runner holds test outside the loop.
 
-In each round I group the six question types by wording, splitting “by how much” into increases and decreases so that opposite directions can have different signs. I rotate through up to four mistakes per group, add successful examples for comparison when available, and include the source table for one error in each affected group. The [optimizer prompt](hw5.py#L122-L132) gives `llm_creative` the current instructions, extracted cells, predictions and targets. It requests two to five candidate formulas per group and asks the model to reconsider scale, direction, denominator and compounding. I evaluate each formula on **all** extracted examples in its learn group, require a strict majority of matches and prefer the incumbent on a tie. The resulting instruction set must beat the previous check accuracy to replace it. A repeated instruction set reuses the previous score. I stop after two consecutive non-improvements, a perfect check or learn score, five rounds, or a call or time guard. For each question, `llm` reads the full table and up to 1,200 characters of notes in one call. It supplies the input cells and, for an unlearned group, its own formula. Python binds the operands and the supplied `calc()` evaluates the expression without intermediate rounding.
+I group mistakes by question wording, separating increases from decreases. For each group I rotate through up to four mistakes, include correct examples when available and show the source table for one mistake. The [optimizer prompt](hw5.py#L171-L181) asks for two to five competing formulas per group and highlights direction, scale, denominator and compounding. I score each candidate on **all** learn items in that group. A rule needs a strict majority, and ties favor the incumbent. I adopt a changed instruction set only if its check score rises. I reuse the previous score for unchanged instructions. The loop stops at a perfect check or learn score, after two consecutive valid proposals without improvement, after five rounds or at a time or call limit. To answer a question, the analyst reads the full table and up to 1,200 characters of notes. It extracts the relevant cells and proposes a formula if it has no learned rule for that wording. The provided `calc()` evaluates the expression without intermediate rounding.
 
-#### Why two comparisons?
+#### What gets a second attempt?
 
-A formula can explain one mistake by accident. Screening across the whole learn group tests that explanation on other companies, including questions the previous analyst got right. Running the revised analyst on check then tests the entire process again, including fresh cell extraction. Only the aggregate check score affects acceptance. Reusing the same check set can still favor a lucky rewrite, so the final test score is reported separately.
+- **Analyst.** If a reply cannot be evaluated, the analyst asks once more for a complete set of cells. It never retries a valid number just because the value looks surprising. Zero is a valid answer. Each question gets at most two calls. At most six analyst requests run at once. During improvement, all workers share a maximum of 30 extra calls per scoring batch.
+- **Optimizer.** The parser accepts differently capitalized keys, a single formula or a list. If no group has an evaluable candidate, the optimizer gets one more attempt. Two unusable replies consume a round and leave the early stopping counter unchanged. A valid proposal that fails to improve the score advances that counter.
 
-The initial check costs 100 calls. A full round costs at most 80 + 1 + 100 calls, so five full rounds use at most **1,005** calls inside `improve()`. The time guard estimates the next round from elapsed time per call and stops before a projected 21 minutes. It also checks elapsed time after learn. The estimate leaves time for final scoring but cannot guarantee network latency.
+The initial check can use at most 130 calls. Each round allows 110 for learn, two for optimization and 130 for check. Even with every retry used, the learning budget is **130 + 5 × (110 + 2 + 130) = 1,340 calls**, below the limit of 1,500. The loop checks the projected duration before each round and elapsed time after learn. The time estimate leaves room for final testing but cannot guarantee network latency. The five-round offline stress test uses all 1,340 calls with scripted replies and checks that a sixth round cannot start.
+
+Screening on learn tests whether a formula explains other companies as well as the mistake that suggested it. Validation on check then tests the complete revised analyst, including fresh cell extraction. Repeated selection on check could still favor a lucky rewrite, so the runner reserves test for final evaluation.
 
 ### 2. Public results
 
@@ -57,7 +62,7 @@ The first rewrite raised check accuracy from **49% to 100%**. The retained analy
 | Round 1 check | 100/100 | 100% | Accept the rewrite and stop |
 | Final test | 100/100 | 100% | Evaluate the retained instructions |
 
-The course runner completed in **2.5 minutes** in a clean clone. The shared learning counter recorded **281 calls** (100 baseline, 80 learn, one optimizer, 100 check). A separate analyst answered the 100 test items with one call each. The later single-item diagnostic in Section 4 is outside these figures.
+The course runner completed in **2.5 minutes** in a clean clone. The shared learning counter recorded **281 calls** (100 baseline, 80 learn, one optimizer, 100 check). A separate analyst answered the 100 test items with one call each. The separate single-item diagnostic in Section 4 is outside these figures.
 
 The runner used `deepseek-v4-flash` at temperatures 0 for the analyst and 0.8 for the optimizer. A prediction passes when its absolute error is at most the larger of 0.01 and 0.5% of the reference magnitude. Percentages use the scale on which 12.5 means 12.5%.
 
@@ -95,7 +100,9 @@ I checked the learned equations against the table values for the following [publ
 
 ### 4. Error analysis on the test set
 
-**The final run has zero failed test rows.** To examine a concrete failure without mislabeling a correct prediction, I selected the item with the largest absolute numerical difference from its reference, T084, and ran the initial analyst on that single question after freezing the submitted results. This diagnostic never fed back into learning or selection.
+**All 100 test rows passed the official tolerance.** As a separate precision check, [the audit script](verify_run.py) confirms that all 100 predictions match their reference values when rounded to four decimal places. This comparison happens after scoring. The analyst keeps full precision during calculations.
+
+There is no remaining scored test mistake to report in this run. T084 has the largest absolute numerical difference from its reference. After the [original evaluation](https://github.com/HallwayinCHN/FTEC5660-HW5/tree/43f8940dbc943aaa46b3705235eb780174c5b07d), I ran the initial instructions on this one item to identify a real failure and compare it with the retained prediction. This diagnostic never fed back into learning or selection.
 
 > What was the growth in Unrecognized tax benefit - beginning of period from 2017 to 2019?
 
@@ -112,9 +119,9 @@ The initial analyst extracted the correct cells and elapsed time. Its answer equ
 One remaining limitation is that the calculator can evaluate a valid formula on the wrong cells. T084 also contains an **end-of-period** row for the same metric, and its 2018 value equals the 2019 starting balance. A plausible number alone cannot establish that the analyst used the correct row. I would check the full row label and year alongside the formula when reviewing such a result.
 
 <details>
-<summary>Reproduce the optional T084 baseline diagnostic (one paid call)</summary>
+<summary>Optional T084 baseline diagnostic (one paid call)</summary>
 
-Run this from the repository root after the main experiment. The original run returned `a=7687.0`, `b=10321.0`, `n=2` and a prediction of `2634.0`. Fresh model replies can vary. The diagnostic writes no files.
+Run this from the repository root at commit `43f8940` after the main experiment. The original run returned `a=7687.0`, `b=10321.0`, `n=2` and a prediction of `2634.0`. Fresh model replies can vary. The diagnostic writes no files.
 
 ```python
 import json
@@ -132,10 +139,14 @@ print(hw5._solve(model, hw5.INITIAL_INSTRUCTIONS, hw5.question_only(item)))
 
 ## Task 3 · Reflection
 
-[What I want to keep doing myself](reflection.md) describes how I would decide what to delegate, test competing interpretations and check that I can still reason independently.
+[Read the reflection (PDF)](reflection.pdf) · [LaTeX source](reflection.tex)
+
+*What I Want to Keep Doing Myself* uses the T084 diagnostic and the public run to examine how I would challenge a plausible interpretation, retain responsibility for the result and test my own reasoning after using AI.
 
 ## Evidence and attribution
 
-After a public run, `python verify_run.py` checks the saved instructions against the accepted rounds, verifies the call accounting for completed rounds, and recomputes the test metrics from the saved answers. This offline audit is separate from model selection.
+After a public run, `python verify_run.py` checks the saved instructions against the accepted rounds, verifies the call accounting for completed rounds, and recomputes the test metrics from the saved answers, including the four-decimal comparison. This offline audit is separate from model selection.
+
+To typeset the reflection, run `tectonic reflection.tex` from the repository root. This optional step is independent of the Python runner. The compiled PDF is already included.
 
 The [course starter](https://github.com/BINH2702/FTEC5660-HW5) supplies the runner, model wrappers, questions and desk labels. Tables and notes come from [TAT-QA](https://github.com/NExTplusplus/TAT-QA), Zhu et al., ACL 2021, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

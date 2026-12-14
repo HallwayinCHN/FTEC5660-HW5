@@ -151,6 +151,44 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(model.calls(), 130 + 5 * (110 + 2))
         self.assertLessEqual(130 + 5 * (110 + 2 + 130), hw5.MAX_CALLS)
 
+    def test_five_improving_rounds_with_every_retry_slot_used(self):
+        # Artificial groups, operands and targets exercise the counter without
+        # any desk data. Each successive proposal covers one more group.
+        groups = ["alpha", "beta", "gamma", "delta", "epsilon"]
+
+        def batch(size):
+            return [dict(id=str(i), report=str(i),
+                         question=f"What was the {groups[i % 5]} in X?",
+                         answer=11) for i in range(size)]
+
+        class SharedModel:
+            def __init__(self):
+                self.counter = self.round = 0
+                self.lock = threading.Lock()
+
+            def calls(self):
+                return self.counter
+
+            def invoke(self, messages):
+                system, user = (message[1] for message in messages)
+                with self.lock:
+                    self.counter += 1
+                    if system == hw5._OPTIMIZER:
+                        if "No usable formulas" not in user:
+                            return ""
+                        self.round += 1
+                        return json.dumps({k: "a+b" for k in groups[:self.round]})
+                # Fail exactly 30 first attempts in each analyst batch.
+                if int(user.splitlines()[0]) < 30 and "previous reply" not in system:
+                    return ""
+                return '{"a":3,"b":8,"formula":"a"}'
+
+        model = SharedModel()
+        _, hist = hw5.improve(model, model, batch(80), batch(100), 10)
+        self.assertEqual([r["best_check"] for r in hist], [20, 40, 60, 80, 100])
+        self.assertEqual(model.calls(), 1340)
+        self.assertEqual(hist[-1]["calls"], model.calls())
+
     def test_time_guard(self):
         with patch.object(hw5.time, "monotonic", side_effect=[0, 1300]):
             _, hist = hw5.improve(self.analyst, self.optimizer,
