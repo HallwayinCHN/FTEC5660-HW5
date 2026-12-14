@@ -23,7 +23,12 @@ def verify():
     assert 0 < len(history) <= MAX_ROUNDS, "Expected a completed learning run"
     best = INITIAL_INSTRUCTIONS
     score = float(history[0]["before_check"])
-    baseline_retries = int(history[0]["baseline_retries"])
+    # Earlier course runs used one attempt per question and optimizer round.
+    retry_fields = {"baseline_retries", "learn_retries", "check_retries",
+                    "optimizer_calls", "valid_proposal"}
+    fields = set(history[0])
+    assert not fields & retry_fields or retry_fields <= fields, "Partial retry accounting"
+    baseline_retries = int(history[0].get("baseline_retries", 0))
     assert 0 <= baseline_retries <= min(_BATCH_RETRIES, len(check))
     calls = len(check) + baseline_retries
     print(f"Baseline check {score:g}%")
@@ -39,14 +44,14 @@ def verify():
         if trial > score:
             best, score = row["instructions"], trial
         assert float(row["best_check"]) == score
-        assert int(row["baseline_retries"]) == baseline_retries
-        learn_retries = int(row["learn_retries"])
-        check_retries = int(row["check_retries"])
-        optimizer_calls = int(row["optimizer_calls"])
+        assert int(row.get("baseline_retries", 0)) == baseline_retries
+        learn_retries = int(row.get("learn_retries", 0))
+        check_retries = int(row.get("check_retries", 0))
+        optimizer_calls = int(row.get("optimizer_calls", 1))
         assert 0 <= learn_retries <= min(len(learn), _BATCH_RETRIES)
         assert 0 <= check_retries <= (0 if reused else min(len(check), _BATCH_RETRIES))
         assert optimizer_calls in (1, 2)
-        assert row["valid_proposal"] == "True" or (
+        assert row.get("valid_proposal", "True") == "True" or (
             row["valid_proposal"] == "False" and reused and optimizer_calls == 2)
         calls += len(learn) + learn_retries + optimizer_calls
         calls += 0 if reused else len(check) + check_retries

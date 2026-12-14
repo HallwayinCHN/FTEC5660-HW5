@@ -119,6 +119,27 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(retries, 30)
         self.assertEqual(model.calls(), 130)
 
+    def test_concurrent_extraction_is_bounded(self):
+        active = peak = 0
+        lock, ready = threading.Lock(), threading.Event()
+
+        class SlowModel:
+            def invoke(self, messages):
+                nonlocal active, peak
+                with lock:
+                    active += 1
+                    peak = max(active, peak)
+                    if active == 6:
+                        ready.set()
+                ready.wait(timeout=2)
+                with lock:
+                    active -= 1
+                return '{"a":3}'
+
+        batch = [example(str(i), 3) for i in range(40)]
+        accuracy, _, retries = hw5._score_batch(SlowModel(), "change = a", batch)
+        self.assertEqual((accuracy, retries, peak), (100, 0, 6))
+
     def test_full_size_outage_stays_in_budget(self):
         # One counter, as in the official runner. All replies are empty.
         model = Scripted("")

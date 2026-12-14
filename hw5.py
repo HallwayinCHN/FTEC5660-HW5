@@ -59,6 +59,9 @@ _FIELDS = (
 )
 _RULE = re.compile(r"^([a-z]+) = (.+)$", re.M)
 _BATCH_RETRIES = 30
+# The course runner schedules 16 workers. Limit only the in-flight analyst
+# requests, including second attempts, without changing the provided runner.
+_ANALYST_SLOTS = threading.BoundedSemaphore(6)
 
 
 def _kind(question: str) -> str:
@@ -114,7 +117,9 @@ as numbers (12.5 for 12.5%). No rounding. No prose."""
     table, _, notes = item["report"].partition("\nTEXT\n")
     user = f"{table}\nTEXT\n{notes[:1200]}\n\nQUESTION: {question}"
     for attempt in range(2):
-        data = _json_fields(ask(llm, prompt, user))
+        with _ANALYST_SLOTS:
+            reply = ask(llm, prompt, user)
+        data = _json_fields(reply)
         values = {}
         for key in "abcd":
             try:
