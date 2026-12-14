@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 330" width="1120" height="330" role="img" aria-labelledby="title desc">
+<title id="title">Check accuracy by round</title>
+<desc id="desc">Baseline accuracy was 49 percent. The only proposal scored 100 percent and was retained. Both used the same 100 check items.</desc>
+<rect width="1120" height="330" fill="#f7f9fb"/>
+<g font-family="Arial, Helvetica, sans-serif" fill="#132d45">
+<text x="40" y="48" font-size="27" font-weight="bold">Check accuracy by round</text>
+<text x="1080" y="47" font-size="18" fill="#426078" text-anchor="end">Same 100 questions at each evaluation</text>
+<path d="M228.0 80V235" stroke="#d3dfe6" stroke-width="1.5"/><text x="228.0" y="259" fill="#426078" text-anchor="middle" font-size="18">0%</text>
+<path d="M418.0 80V235" stroke="#d3dfe6" stroke-width="1.5"/><text x="418.0" y="259" fill="#426078" text-anchor="middle" font-size="18">25%</text>
+<path d="M608.0 80V235" stroke="#d3dfe6" stroke-width="1.5"/><text x="608.0" y="259" fill="#426078" text-anchor="middle" font-size="18">50%</text>
+<path d="M798.0 80V235" stroke="#d3dfe6" stroke-width="1.5"/><text x="798.0" y="259" fill="#426078" text-anchor="middle" font-size="18">75%</text>
+<path d="M988.0 80V235" stroke="#d3dfe6" stroke-width="1.5"/><text x="988.0" y="259" fill="#426078" text-anchor="middle" font-size="18">100%</text>
+<text x="40" y="122" font-size="20">Initial instructions</text><rect x="228" y="92" width="372.4" height="44" rx="3" fill="#446685"/><text x="616.4" y="122" font-size="23" fill="#446685" font-weight="bold">49%</text>
+<text x="40" y="200" font-size="20">Round 1</text><rect x="228" y="170" width="760.0" height="44" rx="3" fill="#077567"/><text x="1004.0" y="200" font-size="23" fill="#077567" font-weight="bold">100%</text>
+<text x="40" y="306" font-size="19" fill="#096453" font-weight="bold">+51 percentage points</text>
+<text x="304" y="306" font-size="19" fill="#334e63">Round 1 was accepted. The perfect check score stopped the loop.</text>
+</g></svg>
