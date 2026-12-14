@@ -1,6 +1,5 @@
 .env
+.env.*
 .venv/
 __pycache__/
-best_instructions.txt
-history.csv
-results.csv
+.DS_Store
