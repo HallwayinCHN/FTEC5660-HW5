@@ -1,5 +1,6 @@
 """Offline contract checks with invented arithmetic, no API key or desk files."""
 import json
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -10,10 +11,12 @@ class Scripted:
     def __init__(self, reply, count=0):
         self.reply = reply
         self.count = count
+        self.lock = threading.Lock()
 
     def invoke(self, messages):
-        self.count += 1
-        return self.reply
+        with self.lock:
+            self.count += 1
+            return next(self.reply) if not isinstance(self.reply, str) else self.reply
 
     def calls(self):
         return self.count
@@ -69,6 +72,63 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(best, hw5.INITIAL_INSTRUCTIONS)
         self.assertFalse(hist[0]["kept"])
         self.assertEqual(self.analyst.calls(), 2)
+        self.assertEqual(self.optimizer.calls(), 2)
+        self.assertFalse(hist[0]["valid_proposal"])
+
+    def test_normalizes_single_formula_and_keys(self):
+        self.optimizer.reply = '{" Change ":" A+B "}'
+        best, hist = hw5.improve(self.analyst, self.optimizer,
+                                 [example("L", 11)], [example("C", 11)])
+        self.assertIn("change = a+b", best)
+        self.assertEqual(hist[0]["optimizer_calls"], 1)
+
+    def test_invalid_rounds_do_not_trigger_quality_stop(self):
+        self.optimizer.reply = iter(["", '{"change":"a+"}', '{}', 'bad', '{"change":"a+b"}'])
+        best, hist = hw5.improve(self.analyst, self.optimizer,
+                                 [example("L", 11)], [example("C", 11)])
+        self.assertEqual([r["valid_proposal"] for r in hist], [False, False, True])
+        self.assertEqual([r["optimizer_calls"] for r in hist], [2, 2, 1])
+        self.assertIn("change = a+b", best)
+
+    def test_evaluable_but_wrong_proposals_still_count(self):
+        self.optimizer.reply = '{"change":"a*b"}'
+        _, hist = hw5.improve(self.analyst, self.optimizer,
+                              [example("L", 11)], [example("C", 11)])
+        self.assertEqual(len(hist), 2)
+        self.assertTrue(all(r["valid_proposal"] and not r["kept"] for r in hist))
+
+    def test_missing_cell_or_invalid_json_gets_one_fresh_attempt(self):
+        item = hw5.question_only(example("X", 0))
+        for reply in ('{"a":99}', '', 'not json', '{"a":"NaN","b":3}'):
+            model = Scripted(iter([reply, '{"A":3,"B":8}']))
+            self.assertEqual(hw5.answer(model, "change = a+b", item), 11)
+            self.assertEqual(model.calls(), 2)
+        model = Scripted("")
+        self.assertIsNone(hw5.answer(model, "change = a+b", item))
+        self.assertEqual(model.calls(), 2)
+
+    def test_zero_is_a_valid_prediction(self):
+        model = Scripted('{"a":0}')
+        self.assertEqual(hw5.answer(model, "change = a", hw5.question_only(example("X", 0))), 0)
+        self.assertEqual(model.calls(), 1)
+
+    def test_retry_cap_across_workers(self):
+        model = Scripted("")
+        batch = [example(str(i), 3) for i in range(100)]
+        _, _, retries = hw5._score_batch(model, "change = a", batch)
+        self.assertEqual(retries, 30)
+        self.assertEqual(model.calls(), 130)
+
+    def test_full_size_outage_stays_in_budget(self):
+        # One counter, as in the official runner. All replies are empty.
+        model = Scripted("")
+        learn = [example(f"L{i}", 3) for i in range(80)]
+        check = [example(f"C{i}", 3) for i in range(100)]
+        best, hist = hw5.improve(model, model, learn, check, 20)
+        self.assertEqual(len(hist), 5)
+        self.assertEqual(best, hw5.INITIAL_INSTRUCTIONS)
+        self.assertEqual(model.calls(), 130 + 5 * (110 + 2))
+        self.assertLessEqual(130 + 5 * (110 + 2 + 130), hw5.MAX_CALLS)
 
     def test_time_guard(self):
         with patch.object(hw5.time, "monotonic", side_effect=[0, 1300]):

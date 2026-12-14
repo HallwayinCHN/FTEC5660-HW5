@@ -3,7 +3,8 @@ import csv
 import json
 from pathlib import Path
 
-from hw5 import INITIAL_INSTRUCTIONS, MAX_CALLS, MAX_ROUNDS, is_correct, to_float, _kind
+from hw5 import (INITIAL_INSTRUCTIONS, MAX_CALLS, MAX_ROUNDS, _BATCH_RETRIES,
+                 is_correct, to_float, _kind)
 
 
 def read_rows(name):
@@ -22,7 +23,9 @@ def verify():
     assert 0 < len(history) <= MAX_ROUNDS, "Expected a completed learning run"
     best = INITIAL_INSTRUCTIONS
     score = float(history[0]["before_check"])
-    calls = len(check)
+    baseline_retries = int(history[0]["baseline_retries"])
+    assert 0 <= baseline_retries <= min(_BATCH_RETRIES, len(check))
+    calls = len(check) + baseline_retries
     print(f"Baseline check {score:g}%")
     for index, row in enumerate(history, 1):
         assert int(row["round"]) == index
@@ -36,7 +39,17 @@ def verify():
         if trial > score:
             best, score = row["instructions"], trial
         assert float(row["best_check"]) == score
-        calls += len(learn) + 1 + (0 if reused else len(check))
+        assert int(row["baseline_retries"]) == baseline_retries
+        learn_retries = int(row["learn_retries"])
+        check_retries = int(row["check_retries"])
+        optimizer_calls = int(row["optimizer_calls"])
+        assert 0 <= learn_retries <= min(len(learn), _BATCH_RETRIES)
+        assert 0 <= check_retries <= (0 if reused else min(len(check), _BATCH_RETRIES))
+        assert optimizer_calls in (1, 2)
+        assert row["valid_proposal"] == "True" or (
+            row["valid_proposal"] == "False" and reused and optimizer_calls == 2)
+        calls += len(learn) + learn_retries + optimizer_calls
+        calls += 0 if reused else len(check) + check_retries
         assert calls == int(row["calls"]) <= MAX_CALLS
         target = labels[row["learn_error_id"]]
         assert float(row["target"]) == target
@@ -46,10 +59,16 @@ def verify():
     assert len(test) == len(predictions) == 100
     totals = {}
     wrong = []
+    at_four_decimals = 0
+    gaps = []
     for item, row in zip(test, predictions):
         assert item["id"] == row["id"] and item["question"] == row["question"]
         assert item["answer"] == float(row["correct_answer"])
-        correct = is_correct(to_float(row["model_answer"]), item["answer"])
+        prediction = to_float(row["model_answer"])
+        correct = is_correct(prediction, item["answer"])
+        if prediction is not None:
+            at_four_decimals += round(prediction, 4) == item["answer"]
+            gaps.append((abs(prediction - item["answer"]), item["id"]))
         assert correct == int(row["correct"])
         kind = _kind(row["question"])
         if kind in {"increase", "decrease"}:
@@ -60,6 +79,11 @@ def verify():
     for kind, values in sorted(totals.items()):
         print(f"{kind:12} {sum(values)}/{len(values)}")
     print(f"Test {len(test) - len(wrong)}/{len(test)}  errors {wrong}")
+    print(f"Predictions matching the reference after rounding to four decimals: "
+          f"{at_four_decimals}/{len(test)}")
+    if gaps:
+        gap, item_id = max(gaps)
+        print(f"Largest absolute numeric difference: {item_id} ({gap:.10g})")
 
 
 if __name__ == "__main__":

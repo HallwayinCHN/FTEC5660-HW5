@@ -58,6 +58,7 @@ _FIELDS = (
     "For one year use a and c only, in question order. n is elapsed years."
 )
 _RULE = re.compile(r"^([a-z]+) = (.+)$", re.M)
+_BATCH_RETRIES = 30
 
 
 def _kind(question: str) -> str:
@@ -83,7 +84,16 @@ def _compute(formula: str, values: dict) -> float | None:
     return result if result is not None and abs(result) < float("inf") else None
 
 
-def _solve(llm: Any, instructions: str, item: dict) -> tuple[float | None, dict]:
+def _json_fields(reply: str) -> dict:
+    """Normalize field names without guessing missing values."""
+    try:
+        return {k.strip().lower(): v for k, v in parse_json(reply).items()}
+    except (ValueError, RecursionError):
+        return {}
+
+
+def _solve(llm: Any, instructions: str, item: dict, reserve_retry=None
+           ) -> tuple[float | None, dict]:
     question = item["question"]
     years = re.findall(r"\b(?:19|20)\d\d\b", question)
     rule = dict(_RULE.findall(instructions)).get(_kind(question))
@@ -103,20 +113,54 @@ as numbers (12.5 for 12.5%). No rounding. No prose."""
     # Keep the entire table. The notes are supplementary and can be very long.
     table, _, notes = item["report"].partition("\nTEXT\n")
     user = f"{table}\nTEXT\n{notes[:1200]}\n\nQUESTION: {question}"
-    data = parse_json(ask(llm, prompt, user))
-    values = {}
-    for key in "abcd":
-        value = to_float(data.get(key))
-        if value is not None and abs(value) < float("inf"):
-            values[key] = value
-    if len(years) >= 2:
-        values["n"] = abs(int(years[-1]) - int(years[-2]))
-    return _compute(rule or data.get("formula", ""), values), values
+    for attempt in range(2):
+        data = _json_fields(ask(llm, prompt, user))
+        values = {}
+        for key in "abcd":
+            try:
+                value = to_float(data.get(key))
+            except (OverflowError, ValueError):
+                continue
+            if value is not None and abs(value) < float("inf"):
+                values[key] = value
+        if len(years) >= 2:
+            values["n"] = abs(int(years[-1]) - int(years[-2]))
+        prediction = _compute(rule or data.get("formula", ""), values)
+        if prediction is not None or attempt == 1:
+            break
+        if reserve_retry is not None and not reserve_retry():
+            break
+        prompt += ("\nThe previous reply could not be evaluated. Recheck year columns "
+                   "and supply every required value in one complete JSON object.")
+    return prediction, values
 
 
 def answer(llm: Any, instructions: str, item: dict) -> float | None:
-    """Use one analyst call to ground the active instruction in the report."""
+    """One extraction and at most one retry if it cannot be evaluated."""
     return _solve(llm, instructions, item)[0]
+
+
+def _score_batch(llm, instructions, items, cells=None):
+    """Cap retries across concurrent workers. Score never passes us a label."""
+    lock = threading.Lock()
+    retries = 0
+
+    def reserve():
+        nonlocal retries
+        with lock:
+            if retries >= _BATCH_RETRIES:
+                return False
+            retries += 1
+            return True
+
+    def solve(model, rules, item):
+        prediction, values = _solve(model, rules, item, reserve)
+        if cells is not None:
+            cells[item["id"]] = values
+        return prediction
+
+    accuracy, rows = score(llm, instructions, items, answer_fn=solve)
+    return accuracy, rows, retries
 
 
 _OPTIMIZER = """You rewrite an equity analyst's desk instructions from feedback.
@@ -132,8 +176,31 @@ Your candidates will be evaluated numerically against all examples per group.
 """ + _FIELDS
 
 
+def _options(raw: dict, groups: dict, cells: dict) -> dict:
+    """Accept a single formula or a list. Ignore unusable groups independently."""
+    options = {}
+    for kind, group in groups.items():
+        expressions = raw.get(kind, [])
+        if isinstance(expressions, str):
+            expressions = [expressions]
+        if not isinstance(expressions, list):
+            continue
+        for expr in expressions[:5]:
+            if not isinstance(expr, str):
+                continue
+            expr = expr.strip().lower()
+            if not re.fullmatch(r"(?:(?:abs)|[a-dn0-9. ()+*/^\-]){1,120}", expr):
+                continue
+            if not re.search(r"\b[a-d]\b", expr) or re.search(r"\d{4}", expr):
+                continue
+            # A well-formed but inaccurate proposal is still a real proposal.
+            if any(_compute(expr, cells.get(r["id"], {})) is not None for r in group):
+                options.setdefault(kind, []).append(expr)
+    return options
+
+
 def _propose(creative: Any, best: str, rows: list[dict], cells: dict,
-             turn: int) -> str:
+             turn: int) -> tuple[str | None, int]:
     """Supply contrasting feedback, then screen the optimizer's rules on learn."""
     groups: dict[str, list] = {}
     for row in rows:
@@ -156,29 +223,29 @@ def _propose(creative: Any, best: str, rows: list[dict], cells: dict,
             examples.append("Verify extracted cells against this source table:\n" +
                             errors[offset]["report"].split("\nTEXT\n")[0])
     prompt = "Current instructions:\n" + best + "\nFeedback:\n" + "\n".join(examples)
-    proposals = parse_json(ask(creative, _OPTIMIZER, prompt))
+    for attempts in (1, 2):
+        proposals = _options(_json_fields(ask(creative, _OPTIMIZER, prompt)), groups, cells)
+        if proposals:
+            break
+        prompt += ("\nNo usable formulas were returned. Use one JSON object, "
+                   "with lists of formula strings under these exact keys: "
+                   + ", ".join(sorted(groups)))
+    if not proposals:
+        return None, attempts
     rules = dict(_RULE.findall(best))
     for kind, group in sorted(groups.items()):
-        options = proposals.get(kind, [])
-        if not isinstance(options, list):
-            continue
         # Incumbent first so a tie cannot displace it.
-        candidates = ([rules[kind]] if kind in rules else []) + options[:5]
+        candidates = ([rules[kind]] if kind in rules else []) + proposals.get(kind, [])
         top = 0
         for expr in candidates:
-            if not isinstance(expr, str) or not re.fullmatch(
-                    r"(?:(?:abs)|[a-dn0-9. ()+*/^\-]){1,120}", expr):
-                continue
-            if not re.search(r"\b[a-d]\b", expr) or re.search(r"\d{4}", expr):
-                continue
             hits = sum(is_correct(_compute(expr, cells.get(r["id"], {})), r["correct_answer"])
                        for r in group)
             if hits > top and hits * 2 > len(group):
                 rules[kind], top = expr.strip(), hits
     if not rules:
-        return best
+        return best, attempts
     lines = [INITIAL_INSTRUCTIONS, _FIELDS, "Apply the matching formula without rounding:"]
-    return "\n".join(lines + [f"{k} = {v}" for k, v in sorted(rules.items())])
+    return "\n".join(lines + [f"{k} = {v}" for k, v in sorted(rules.items())]), attempts
 
 
 def improve(llm: Any, llm_creative: Any, learn: list[dict], check: list[dict],
@@ -187,11 +254,13 @@ def improve(llm: Any, llm_creative: Any, learn: list[dict], check: list[dict],
     best = INITIAL_INSTRUCTIONS
     history = []
     rounds = min(MAX_ROUNDS, max_rounds)
-    cost = len(learn) + 1 + len(check)
-    if not learn or not check or rounds < 1 or llm.calls() + len(check) + cost > MAX_CALLS:
+    # Reserve even the worst case before starting each concurrent batch.
+    check_cap = len(check) + min(len(check), _BATCH_RETRIES)
+    cost = len(learn) + min(len(learn), _BATCH_RETRIES) + 2 + check_cap
+    if not learn or not check or rounds < 1 or llm.calls() + check_cap + cost > MAX_CALLS:
         return best, history
     start = time.monotonic()
-    best_score, _ = score(llm, best, check)
+    best_score, _, baseline_retries = _score_batch(llm, best, check)
     print(f"Initial check: {best_score:.1f}%")
     stale = 0
     for turn in range(rounds):
@@ -203,27 +272,28 @@ def improve(llm: Any, llm_creative: Any, learn: list[dict], check: list[dict],
             break
         cells = {}
 
-        def record(model, instructions, item):
-            prediction, operands = _solve(model, instructions, item)
-            cells[item["id"]] = operands
-            return prediction
-
-        train_score, rows = score(llm, best, learn, answer_fn=record)
+        train_score, rows, learn_retries = _score_batch(llm, best, learn, cells)
         if train_score == 100 or time.monotonic() - start > 20 * 60:
             break
-        candidate = _propose(llm_creative, best, rows, cells, turn)
+        proposal, optimizer_calls = _propose(llm_creative, best, rows, cells, turn)
+        candidate = proposal or best
         previous = best_score
         # Identical instructions reuse the incumbent score, never a fresh
         # stochastic chance to pass the acceptance test.
         reused = candidate == best
-        trial = previous if reused else score(llm, candidate, check)[0]
+        trial, check_retries = previous, 0
+        if not reused:
+            trial, _, check_retries = _score_batch(llm, candidate, check)
         kept = trial > previous
         if kept:
             best, best_score, stale = candidate, trial, 0
-        else:
+        elif proposal is not None:
             stale += 1
         error = next(r for r in rows if not r["correct"])
         history.append(dict(round=turn + 1, learn_score=train_score,
+                            baseline_retries=baseline_retries, learn_retries=learn_retries,
+                            optimizer_calls=optimizer_calls, valid_proposal=proposal is not None,
+                            check_retries=check_retries,
                             learn_error_id=error["id"], prediction=error["model_answer"],
                             target=error["correct_answer"], check_reused=reused,
                             before_check=previous, check_score=trial, kept=kept,
